@@ -29,6 +29,7 @@ public sealed partial class VideoEncoder : IDisposable
     bool _saidRate, _saidKey;
     readonly Queue<ScreenGrabber.Picture> _inFlight = new();
     long _frames, _framesOut;
+    public (long In, long Out) Counts => (Interlocked.Read(ref _frames), Interlocked.Read(ref _framesOut)); // pictures fed in, frames out
     // Windows' own encoder: the picture buffers it was fed, by frame, each used again once its frame has come out.
     readonly Queue<(long Frame, IMFMediaBuffer Buffer)> _fed = new();
     IMFSample _outSample; // and the one sample it writes its frames into, when it doesn't bring its own

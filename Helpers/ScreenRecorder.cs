@@ -135,6 +135,14 @@ public sealed class ScreenRecorder : IDisposable
         Died?.Invoke();
     }
 
+    // Where a start stalled: what the grab copied, what went into and came out of the encoder, and what was packed.
+    public string StartNote()
+    {
+        var g = _grab?.TakeCounts() ?? default;
+        var (fed, made) = _video?.Counts ?? default;
+        return $"{g.Ticks} ticks ({g.NewPictures} new pictures), {fed} pictures into the {Running?.Label ?? "encoder"}, {made} frames out, {_ts?.Bytes ?? 0} bytes packed, {_ts?.Listed ?? 0} pieces listed";
+    }
+
     // True once there's video for the player: 2 finished pieces listed (Roku, Chromecast), or live bytes flowing (DLNA).
     public async Task<bool> WaitForVideoAsync(bool hls, TimeSpan timeout)
     {

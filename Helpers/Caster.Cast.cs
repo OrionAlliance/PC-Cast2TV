@@ -107,28 +107,7 @@ public sealed partial class Caster
 
         Set(Phase.Starting, "STARTING SCREEN CAPTURE...");
         KeepAwake.On();
-        // Set up off the window's thread, and made the cast's recorder only once it's up, so a close meanwhile can't tear it half down.
-        var rec = new ScreenRecorder();
-        _server.BeginCast(d.Ip, rec);
-        rec.Died += () => _ui.Post(_ => OnRecorderDied(), null);
-        rec.ProtectedVideo += () => _ui.Post(_ => OnProtectedVideo(), null);
-        if (!d.TakesHls) rec.LiveChunk += _server.PushLive;
-        // A Chromecast's mirroring is capped at what it tells the TV; Roku and DLNA casts aren't.
-        try { await Task.Run(() => rec.Start(Encoder, d.TakesHls ? OutputKind.Hls : OutputKind.LiveTs, d.Kind == DeviceKind.Cast ? MirrorSender.MaxBitRate : 0, screen.Device)); }
-        catch (InvalidOperationException ex)
-        {
-            rec.Dispose();
-            Log.Write("cast: capture would not start: " + ex.Message);
-            if (Phase == Phase.Starting) FailCast("SCREEN CAPTURE DID NOT START");
-            return;
-        }
-        if (Phase != Phase.Starting) { rec.Dispose(); return; } // the app closed meanwhile; its cleanup ran without this one
-        _rec = rec;
-        Encoder = _rec.Running; // the window shows what really encodes
-        // Mirroring sends live pictures, so a Chromecast doesn't wait for pieces here, only if it falls back to them.
-        bool videoReady = d.Kind == DeviceKind.Cast || await _rec.WaitForVideoAsync(d.TakesHls, TimeSpan.FromSeconds(10));
-        if (Phase != Phase.Starting) return;
-        if (!videoReady) { FailCast("SCREEN CAPTURE DID NOT START · SEE LOG"); return; }
+        if (!await StartVideoAsync(d, screen)) return;
         _rec.TakeGrabCounts(); // the timing readout starts here
         _rec.TakeCpuPercent();
         _ = Task.Run(GpuLoad.Sample); // its first reading only sets the starting point
