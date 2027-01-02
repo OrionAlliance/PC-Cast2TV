@@ -23,6 +23,8 @@ public sealed partial class Caster
     {
         var name = d.Name.ToUpperInvariant();
         Log.Write("cast: start to " + d.LogName);
+        _droppedThisCast = false;
+        if (NetworkGone(d) is { } gone) { FailCast(gone); return; } // no network: the TV isn't blamed for it
 
         Set(Phase.Starting, $"CHECKING {name}...");
         bool answering = await AnsweringAsync(d);
@@ -120,7 +122,7 @@ public sealed partial class Caster
         string error;
         CastPlayer player = null;
         bool viaPieces = true;
-        if (d.IsRoku) error = await RokuPlayer.PlayAsync(d, hlsUrl, () => _server.PiecesServed);
+        if (d.IsRoku) error = await RokuPlayer.PlayAsync(d, hlsUrl, () => _server.PiecesServed, () => Phase == Phase.Starting);
         else if (d.Kind == DeviceKind.Cast)
         {
             (player, error) = await CastPlayer.MirrorAsync(d, _rec);
@@ -138,6 +140,7 @@ public sealed partial class Caster
         }
         else error = await DlnaPlayer.PlayAsync(d, $"http://{localIp}:{_server.Port}/stream.ts");
         if (Phase != Phase.Starting) { await StopPlayerAsync(d, player); return; } // closed mid-start: don't leave the TV's player open
+        if (error == RokuPlayer.StillStuck) { FailStillStuck(d); return; }
         if (error != null) { PlayerFailed(error, d, viaPieces); return; }
         _castPlayer = player;
 
@@ -206,11 +209,13 @@ public sealed partial class Caster
             "Network & internet, open your network's properties and set \"Network profile type\" to Private, then cast again.");
     }
 
+    // With the network gone by then, that is what the line says, whatever failed.
     void FailCast(string message, Device about = null)
     {
-        Log.Write("cast: failed: " + ForLog(about, message));
+        var gone = NetworkGone(about ?? Picked);
+        Log.Write("cast: failed: " + ForLog(about, message) + (gone == null ? "" : $" ({LinkWord} gone)"));
         CleanupCast();
-        Set(Phase.Online, Shown(about, message));
+        Set(Phase.Online, gone ?? Shown(about, message));
     }
 
     void CleanupCast()

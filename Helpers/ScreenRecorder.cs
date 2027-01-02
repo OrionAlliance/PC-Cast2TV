@@ -5,7 +5,7 @@ namespace PCCast2TV.Helpers;
 
 public enum OutputKind { Hls, LiveTs }
 
-// The whole cast inside the app: screen grab, H.264 and AAC encoders, then pieces, a live stream, or mirrored frames.
+// The whole cast inside the app: screen grab, H.264, AAC and Opus encoders, then pieces, a live stream, or mirrored frames.
 public sealed class ScreenRecorder : IDisposable
 {
     public const string PlaylistName = "index.m3u8", MasterName = "master.m3u8"; // the live list, and the master over it
@@ -15,6 +15,7 @@ public sealed class ScreenRecorder : IDisposable
     VideoEncoder _video;
     SoundCapture _sound;
     SoundEncoder _aac;
+    OpusSound _opus;      // Cast mirroring only: the sound format Chrome sends
     TsWriter _ts;
     volatile MirrorSender _mirror;
     volatile bool _stopping, _dead, _piecesToo;
@@ -39,6 +40,7 @@ public sealed class ScreenRecorder : IDisposable
     }
     public (int Width, int Height) Size => _grab == null ? default : (_grab.Width, _grab.Height);
     public int SoundRate => _sound?.Rate ?? 0;
+    public bool HasOpus => _opus != null;
     public void ForceKey() => _video?.ForceKey();
     public void SetBitRate(int bps) => _video?.SetBitRate(bps);
     public string EncoderRate => _video?.RateNote;
@@ -65,7 +67,7 @@ public sealed class ScreenRecorder : IDisposable
     }
 
     // Run off the window's thread (Windows' media parts need it); maxBitRate 0: no cap. Throws, saying why, if the encoder won't start.
-    public void Start(EncoderChoice enc, OutputKind kind, int maxBitRate, string screen)
+    public void Start(EncoderChoice enc, OutputKind kind, int maxBitRate, string screen, bool opusToo)
     {
         try
         {
@@ -97,13 +99,14 @@ public sealed class ScreenRecorder : IDisposable
                     HasSound = false;
                 }
             }
+            if (HasSound && opusToo && _sound.Rate == OpusSound.Rate) _opus = new OpusSound(OnOpus);
             _ts = new TsWriter(kind, HasSound);
             _ts.Live += (b, n) => LiveChunk?.Invoke(b, n);
             _video.Died += OnDied;
             _grab.Died += OnDied;
             _grab.FirstPicture += () => _sound?.StartClock();
             _grab.ProtectedVideo += () => ProtectedVideo?.Invoke();
-            if (HasSound) _sound.Start((d, n) => _aac.Add(d, n));
+            if (HasSound) _sound.Start((d, n) => { _aac.Add(d, n); _opus?.Add(d, n); });
             _video.Start();
             _grab.Start();
         }
@@ -123,7 +126,15 @@ public sealed class ScreenRecorder : IDisposable
     {
         var m = _mirror;
         if (m == null || _piecesToo) _ts.AddAudio(frame, pts);
-        if (m == null || !m.HasSound) return; // a TV that turned the sound down isn't sent it, so it isn't counted either
+        if (m == null || !m.HasSound || m.WantsOpus) return; // a TV that turned the sound down isn't sent it, so it isn't counted either
+        Interlocked.Add(ref _mirrorBytes, frame.Length);
+        m.AddAudio(frame, pts);
+    }
+
+    void OnOpus(byte[] frame, long pts)
+    {
+        var m = _mirror;
+        if (m == null || !m.WantsOpus) return;
         Interlocked.Add(ref _mirrorBytes, frame.Length);
         m.AddAudio(frame, pts);
     }

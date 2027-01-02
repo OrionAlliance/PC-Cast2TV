@@ -84,21 +84,37 @@ public static class RokuPlayer
         }
     }
 
+    const string Failed = "DID NOT START PLAYING";
+    public const string StillStuck = "STILL STUCK"; // a player error again after the flush; the Caster says why
+
     // Our app takes the link in url and sends buttons back; null once playing, else what went wrong.
-    public static async Task<string> PlayAsync(Device d, string url, Func<int> piecesServed)
+    // A player error (left stuck by a network drop) gets one flush: Home closes our app, then it starts once more.
+    public static async Task<string> PlayAsync(Device d, string url, Func<int> piecesServed, Func<bool> stillWanted)
     {
-        const string failed = "DID NOT START PLAYING";
+        var (failed, stuck) = await TryPlayAsync(d, url, piecesServed);
+        if (!stuck || !stillWanted()) return failed;
+        Log.Write("roku: closing our app on the Roku (Home) to clear the player error, then trying once more");
+        await StopAsync(d);
+        await Task.Delay(2000);
+        if (!stillWanted()) return failed;
+        (failed, _) = await TryPlayAsync(d, url, piecesServed);
+        Log.Write("roku: after closing our app, the second try " + (failed == null ? "played" : "failed too"));
+        return failed == null ? null : StillStuck;
+    }
+
+    static async Task<(string Failed, bool PlayerError)> TryPlayAsync(Device d, string url, Func<int> piecesServed)
+    {
         string link = Uri.EscapeDataString(url);
         try
         {
             using var r = await Http.PostAsync($"http://{d.Ip}:8060/launch/{IdOf(d)}?url={link}", null);
             Log.Write($"roku: our app asked to play, answer {(int)r.StatusCode}");
-            if (!r.IsSuccessStatusCode) return failed;
+            if (!r.IsSuccessStatusCode) return (Failed, false);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             Log.Write($"roku: play request failed: {ex.GetType().Name}");
-            return failed;
+            return (Failed, false);
         }
         // Playing once the Roku says so, or once it is pulling video pieces from us.
         int startPieces = piecesServed();
@@ -108,15 +124,15 @@ public static class RokuPlayer
             await Task.Delay(500);
             var (state, error, why) = await MediaStateAsync(d);
             unread = why ?? unread;
-            if (error) { Log.Write($"roku: our app reported a player error"); return failed; }
+            if (error) { Log.Write("roku: our app reported a player error"); return (Failed, true); }
             if (state == "play" || piecesServed() - startPieces >= 3)
             {
                 Log.Write($"roku: our app playing (state {Log.Outside(state)}, pieces {piecesServed() - startPieces})");
-                return null;
+                return (null, false);
             }
         }
         Log.Write($"roku: our app never started (pieces {piecesServed() - startPieces}" + (unread == null ? ")" : $", its player state couldn't be read: {unread})"));
-        return failed;
+        return (Failed, false);
     }
 
     // The app on the Roku's screen now (null: home screen); a Roku that doesn't answer throws, so it isn't taken for home.

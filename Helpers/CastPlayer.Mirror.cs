@@ -42,7 +42,7 @@ public sealed partial class CastPlayer
 
             var (w, h) = rec.Size;
             Log.Write("cast: stream controller " + (AppSettings.StreamController ? "on" : "off"));
-            m = new MirrorSender(rec.Running.Fps, w, h, rec.HasSound ? rec.SoundRate : 0, rec.ForceKey, rec.SetBitRate, () => AppSettings.StreamController);
+            m = new MirrorSender(rec.Running.Fps, w, h, rec.HasSound ? rec.SoundRate : 0, rec.HasOpus, rec.ForceKey, rec.SetBitRate, () => AppSettings.StreamController);
             int seq = c.NextId();
             await c.SendAsync(NsWebRtc, c._transportId, m.Offer(seq));
             var answer = await c.WaitAsync(NsWebRtc, x => Type(x) == "ANSWER" && SeqOf(x) == seq, 10);

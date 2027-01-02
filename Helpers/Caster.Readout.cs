@@ -62,7 +62,7 @@ public sealed partial class Caster
         var last = heard > _castStartUtc ? heard : _castStartUtc;
         if (now - last > TimeSpan.FromSeconds(20))
         {
-            _ = StopCastAsync("STOPPED PLAYING · CAST ENDED", about: CastingTo);
+            _ = DroppedLine is { } dropped ? StopCastAsync(dropped, error: true) : StopCastAsync("STOPPED PLAYING · CAST ENDED", about: CastingTo);
             return;
         }
         Raise();

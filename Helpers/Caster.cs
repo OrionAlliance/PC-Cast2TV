@@ -102,10 +102,15 @@ public sealed partial class Caster
         SetNetwork(IsOnline);
         if (PcLink == before) return;
         Log.Write("network: now " + (PcLink ?? "NO NETWORK"));
+        NoteLink();
         Raise();
     }
 
-    void SetNetwork(bool online) => PcLink = online ? HomeNetwork.Link((CastingTo ?? Picked)?.Ip) : null;
+    void SetNetwork(bool online)
+    {
+        PcLink = online ? HomeNetwork.Link((CastingTo ?? Picked)?.Ip) : null;
+        if (PcLink != null) _lastLink = PcLink;
+    }
 
     // A device's connection in its own words (WI-FI or WIRED); LinkAsked is false until it's asked, and one that doesn't say is null.
     public string LinkOf(Device d) => d != null && _links.TryGetValue(d.Id, out var l) ? l : null;

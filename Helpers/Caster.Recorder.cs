@@ -38,7 +38,7 @@ public sealed partial class Caster
         rec.ProtectedVideo += () => _ui.Post(_ => OnProtectedVideo(), null);
         if (!d.TakesHls) rec.LiveChunk += _server.PushLive;
         // A Chromecast's mirroring is capped at what it tells the TV; Roku and DLNA casts aren't.
-        try { await Task.Run(() => rec.Start(enc, d.TakesHls ? OutputKind.Hls : OutputKind.LiveTs, d.Kind == DeviceKind.Cast ? MirrorSender.MaxBitRate : 0, screen.Device)); }
+        try { await Task.Run(() => rec.Start(enc, d.TakesHls ? OutputKind.Hls : OutputKind.LiveTs, d.Kind == DeviceKind.Cast ? MirrorSender.MaxBitRate : 0, screen.Device, d.Kind == DeviceKind.Cast)); }
         catch (InvalidOperationException ex)
         {
             rec.Dispose();

@@ -63,6 +63,7 @@ public sealed partial class MirrorSender : IDisposable
     readonly Action _askKey;
     readonly int _fps, _width, _height;
     Track _video, _audio;
+    readonly bool _opusSound; // Opus like Chrome sends; AAC only when this PC can't make Opus
     readonly CancellationTokenSource _stop = new();
     readonly TaskCompletionSource _heard = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly DateTime _ntpBase = DateTime.UtcNow;
@@ -81,18 +82,19 @@ public sealed partial class MirrorSender : IDisposable
 
     public long SentBytes => Interlocked.Read(ref _sent);
     public bool HasSound => _audio != null;
+    public bool WantsOpus => _audio != null && _opusSound;
     public DateTime LastHeardUtc => new(Interlocked.Read(ref _lastHeardTicks), DateTimeKind.Utc);
 
-    // Picture size and rate, sound rate (0: none), how to set the encoder's bitrate, and the controller switch (read live).
-    public MirrorSender(int fps, int width, int height, int soundRate, Action askKey, Action<int> setBitRate, Func<bool> controllerOn)
+    // Picture size and rate, sound rate (0: none) and format, how to set the encoder's bitrate, and the controller switch (read live).
+    public MirrorSender(int fps, int width, int height, int soundRate, bool opus, Action askKey, Action<int> setBitRate, Func<bool> controllerOn)
     {
-        (_fps, _width, _height, _askKey, _setBitRate, _controllerOn) = (fps, width, height, askKey, setBitRate, controllerOn);
+        (_fps, _width, _height, _opusSound, _askKey, _setBitRate, _controllerOn) = (fps, width, height, opus, askKey, setBitRate, controllerOn);
         if (controllerOn()) _controller = NewController();
         _video = new Track(true, 90_000);
         if (soundRate > 0) _audio = new Track(false, soundRate);
     }
 
-    // What this PC offers: H.264 pictures and AAC sound, each with its own key.
+    // What this PC offers: H.264 pictures and Opus (or AAC) sound, each with its own key.
     public object Offer(int seq) => new
     {
         type = "OFFER", seqNum = seq,
@@ -109,10 +111,10 @@ public sealed partial class MirrorSender : IDisposable
         }
         : new
         {
-            index, type = "audio_source", codecName = "aac", rtpProfile = "cast", rtpPayloadType = AudioType, ssrc = s.Ssrc,
+            index, type = "audio_source", codecName = _opusSound ? "opus" : "aac", rtpProfile = "cast", rtpPayloadType = AudioType, ssrc = s.Ssrc,
             targetDelay = DelayMs, aesKey = Convert.ToHexStringLower(s.Key), aesIvMask = Convert.ToHexStringLower(s.Mask),
             timeBase = $"1/{s.Rate}", receiverRtcpEventLog = false, rtpExtensions = new[] { "adaptive_playout_delay" },
-            bitRate = 160_000, sampleRate = s.Rate, channels = 2,
+            bitRate = _opusSound ? 128_000 : 160_000, sampleRate = s.Rate, channels = 2,
         };
 
     // Reads the TV's ANSWER: null when it took the picture (and says so in the log), otherwise why it didn't.
@@ -133,6 +135,7 @@ public sealed partial class MirrorSender : IDisposable
             Log.Write("cast: the TV took the picture but not the sound");
             _audio = null;
         }
+        if (_audio != null) Log.Write("cast: the TV took the " + (_opusSound ? "Opus" : "AAC") + " sound");
         var said = new List<string>();
         foreach (var name in new[] { "constraints", "display" })
             if (a.TryGetProperty(name, out var v)) said.Add(Flat(v, name));
@@ -190,12 +193,12 @@ public sealed partial class MirrorSender : IDisposable
         }
     }
 
-    public void AddAudio(byte[] adts, long pts90k)
+    public void AddAudio(byte[] frame, long pts90k)
     {
         lock (_gate)
         {
             if (_closed || _audio is not { } s || _origin == null) return;
-            Queue(s, adts, pts90k, (uint)(pts90k * s.Rate / 90_000), true);
+            Queue(s, frame, pts90k, (uint)(pts90k * s.Rate / 90_000), true);
         }
     }
 
